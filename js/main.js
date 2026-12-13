@@ -5,15 +5,16 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { CarPhysics, CarVisual, carShape, addForce, P as CP, DEFAULT_SKIN, SKIN_OPTS, G_CAR, G_REMOTE } from './car.js?v=1795468522';
-import { T_UNLOCK, TRAP_NAMES, buildLevel, CHAIN_LEN, RACE_LEVELS, CHAIN_LEVELS, VS_MAPS, BATTLE_MAPS, VS_CATS, MINI_CATS, vsSplit, miniSplit, mapInfo, trackShape } from './level.js?v=1795468522';
-import { WRAPS, GRADS, FEATHERS, TRAILS, HORNS, ROAD, SHOP, SOURCE, itemName, itemSwatch } from './items.js?v=1795468522';
-import { Account, rankOf, AuthError } from './account.js?v=1795468522';
-import { Sky, Particles, ChainVisual, tex } from './fx.js?v=1795468522';
-import { Net } from './net.js?v=1795468522';
-import { Input } from './input.js?v=1795468522';
-import { Sfx } from './audio.js?v=1795468522';
-import { Bot, BOT_NAMES, botSkin } from './bot.js?v=1795468522';
+import { CarPhysics, CarVisual, carShape, addForce, P as CP, DEFAULT_SKIN, SKIN_OPTS, G_CAR, G_REMOTE } from './car.js?v=1797192205';
+import { T_UNLOCK, TRAP_NAMES, buildLevel, CHAIN_LEN, RACE_LEVELS, CHAIN_LEVELS, VS_MAPS, BATTLE_MAPS, SOCCER_MAPS, VS_CATS, MINI_CATS, vsSplit, miniSplit, mapInfo, trackShape } from './level.js?v=1797192205';
+import { WRAPS, GRADS, FEATHERS, TRAILS, HORNS, ROAD, SHOP, SOURCE, itemName, itemSwatch } from './items.js?v=1797192205';
+import { Account, rankOf, AuthError } from './account.js?v=1797192205';
+import { Sky, Particles, ChainVisual, tex } from './fx.js?v=1797192205';
+import { Net } from './net.js?v=1797192205';
+import { Input } from './input.js?v=1797192205';
+import { Sfx } from './audio.js?v=1797192205';
+import { Soccer, TEAMS } from './soccer.js?v=1797192205';
+import { Bot, BOT_NAMES, botSkin } from './bot.js?v=1797192205';
 
 const $ = (s) => document.querySelector(s);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -121,7 +122,7 @@ class Showroom {
       const x = (i - (list.length - 1) / 2) * 4.2;
       v.group.position.set(x, 0.83, 0);
       this.scene.add(v.group);
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(2.6, 0.06, 6, 40).rotateX(Math.PI / 2), new THREE.MeshBasicMaterial({ color: new THREE.Color(p.skin.glow || '#00e5ff').multiplyScalar(2.2) }));
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(2.6, 0.06, 6, 40).rotateX(Math.PI / 2), new THREE.MeshBasicMaterial({ color: new THREE.Color(p.ring || p.skin.glow || '#00e5ff').multiplyScalar(2.2) }));
       ring.position.set(x, 0.05, 0);
       this.pads.add(ring);
       return v;
@@ -182,6 +183,7 @@ class Remote {
     this.supported = !(d[10] & 2);
     this.cp = this.lives = d[11]; this.prog = this.kos = d[12]; this.fin = this.out = d[13];
     this.gone = !!(d[10] & 4);
+    if (game.soc) game.soc.onState(this.id, d, (net.now() - game.startAt) / 1000);
     this.age = 0;
     if (!this.has || this.pos.distanceTo(this.np) > 14) { this.pos.copy(this.np); this.quat.copy(this.nq); }
     this.has = true;
@@ -224,6 +226,7 @@ const hud = {
   timer: $('#timer'), rank: $('#rank'), board: $('#board'), ring: $('#ring'), spd: $('#spd'),
   chain: $('#chainHud'), height: $('#height'), tension: $('#tension'), msg: $('#msg'), count: $('#countdown'),
   nitro: $('#nitro'), nitroFill: $('#nitroFill'), battle: $('#battleHud'), info: $('#info'), item: $('#item'),
+  teamBar: $('#teamBar'), cam: $('#btnCam'), ptr: $('#ballPtr'),
 };
 let msgTimer = 0;
 function banner(text, cls, ms = 2400) {
@@ -260,6 +263,7 @@ function boxMat() {
   return new THREE.MeshBasicMaterial({ map: boxTex, color: new THREE.Color(1.5, 1.5, 1.5), transparent: true, opacity: 0.92 });
 }
 
+let ballCam = store.get('ballCam', true); // כדורגל: המצלמה מסתכלת אל הכדור
 const EMOTES = ['👍', '😂', '😱', '🔥', '👋'];
 // צבע השובל לפי האפקט שנבחר במוסך
 const _tc = new THREE.Color();
@@ -272,9 +276,11 @@ function trailCol(vis, t) {
 }
 
 class Game {
-  constructor(mode, level, startAt) {
+  constructor(mode, level, startAt, teams) {
+    this.teams = !!teams; this.tm = new Map(); this.myTeam = null; this.chase = -1; this.itsN = 0; this.hype = 0;
+    this.soccer = mode === 'soccer'; this.soc = null; this.tmpV = new THREE.Vector3();
     this.mode = mode; this.startAt = startAt; this.credit = null; this.teamTime = 0;
-    this.isRace = mode === 'race' || mode === 'vs'; this.battle = mode === 'battle' || mode === 'mini';
+    this.isRace = mode === 'race' || mode === 'vs'; this.battle = mode === 'battle' || mode === 'mini' || this.soccer;
     this.gid = Math.round(startAt) % 1000000;
     const scene = (this.scene = new THREE.Scene());
     scene.environment = envTex;
@@ -282,7 +288,7 @@ class Game {
     world.broadphase = new CANNON.SAPBroadphase(world);
     world.solver.iterations = 8;
     const groundMat = new CANNON.Material('ground'), kinMat = new CANNON.Material('kin');
-    this.carMat = new CANNON.Material('car');
+    this.carMat = new CANNON.Material('car'); this.groundMat = groundMat;
     world.addContactMaterial(new CANNON.ContactMaterial(this.carMat, groundMat, { friction: 0.03, restitution: 0.05 }));
     world.addContactMaterial(new CANNON.ContactMaterial(this.carMat, kinMat, { friction: 0.05, restitution: 0.3 }));
     world.addContactMaterial(new CANNON.ContactMaterial(this.carMat, this.carMat, { friction: 0.05, restitution: 0.35 }));
@@ -335,7 +341,7 @@ class Game {
       scene.add(this.crown);
     }
     hud.battle.className = this.mini ? 'mini' : '';
-    if (this.battle) { this.car.regen = 16; this.addHit(this.car.body, this); }
+    if (this.battle && !this.soccer) { this.car.regen = 16; this.addHit(this.car.body, this); }
     // "אני" בממשק של שחקן מרוחק – כדי שבוטים (ושרשרת) יתייחסו אליי כמו לכל מכונית אחרת
     const self = this, mb = this.car.body;
     this.meProxy = { id: net.myId, name: me.name, has: true, pos: this.phys, nv: mb.velocity, cv: mb.velocity, attach: new THREE.Vector3(),
@@ -356,9 +362,20 @@ class Game {
     this.shield.visible = false;
     scene.add(this.shield);
     hud.item.classList.add('hidden');
+    if (this.soccer) this.soc = new Soccer(this, net, {
+      kick: (v, at) => { sfx.kick(v); if (v > 12) this.burst(_v.set(at.x, at.y, at.z), 12, 8, [0xffffff, 0xffe9a0], 0.3); },
+      bounce: (v) => sfx.bounce(v),
+      place: () => { this.respawn(); this.car.boost = 100; for (const b of this.bots) { b.respawn(this); b.car.boost = 100; } },
+      overtime: () => { banner('הארכה! שער הזהב', 'ko', 2600); sfx.beep(true); },
+      goal: (team, id) => this.onGoal(team, id),
+    });
     this.syncPlayers();
     this.respawn();
-    hud.battle.classList.toggle('hidden', !this.battle);
+    document.body.classList.toggle('teams', this.teams);
+    hud.teamBar.classList.toggle('hidden', !this.teams);
+    hud.cam.classList.toggle('hidden', !this.soccer);
+    hud.cam.classList.toggle('on', ballCam);
+    hud.battle.classList.toggle('hidden', !this.battle || this.soccer);
     hud.info.textContent = '';
     sfx.musicStart(this.lvl * 3 + mode.length);
     hud.chain.classList.toggle('hidden', mode !== 'chain');
@@ -370,10 +387,17 @@ class Game {
     const ids = new Set(net.players.map((p) => p.id));
     for (const [id, r] of this.remotes) if (!ids.has(id)) { r.dispose(this); this.remotes.delete(id); }
     this.order = [...ids].sort((a, b) => a - b);
+    if (this.teams) {
+      this.tm = new Map(net.players.map((p) => [p.id, p.team ? 1 : 0]));
+      this.myTeam = this.teamOf(net.myId);
+      this.order.sort((a, b) => this.teamOf(a) - this.teamOf(b) || a - b); // בני אותה קבוצה מתחילים זה ליד זה
+      this.vis.setTeam(TEAMS[this.myTeam ?? 0].c);
+    }
     for (const p of net.players) if (p.id !== net.myId && !this.remotes.has(p.id)) {
       // בוטים רצים אצל המארח; אצל שאר השחקנים הם נראים כמו כל שחקן מרוחק
       const r = p.bot && net.isHost ? new Bot(this, p) : new Remote(this, p);
-      if (r.isBot && this.battle) this.addHit(r.body, r);
+      if (r.isBot && this.battle && !this.soccer) this.addHit(r.body, r);
+      if (this.teams) r.vis.setTeam(TEAMS[this.teamOf(p.id)].c, p.name);
       this.remotes.set(p.id, r);
     }
     this.bots = [...this.remotes.values()].filter((r) => r.isBot);
@@ -387,13 +411,60 @@ class Game {
   }
 
   respawn(random) {
-    const s = this.level.spawn(this.battle ? (random ? Math.random() * 6.28 : 0) : this.cp, this.slot, this.order.length);
-    if (random) s.pos.y += 3;
+    const s = this.soccer ? this.kickPos(net.myId) : this.level.spawn(this.battle ? (random ? Math.random() * 6.28 : 0) : this.cp, this.slot, this.order.length);
+    if (random && !this.soccer) s.pos.y += 3;
     this.car.reset(s.pos, s.yaw);
     this.prevP.copy(s.pos);
     this.prevQ.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, s.yaw);
     this.camYaw = s.yaw;
     this.camPos.set(s.pos.x - Math.sin(s.yaw) * 9, s.pos.y + 3.4, s.pos.z - Math.cos(s.yaw) * 9);
+  }
+
+  // ----- קבוצות -----
+  teamOf(id) { return this.teams ? this.tm.get(id) ?? null : null; }
+  mates(a, b) { return this.teams && this.teamOf(a) !== null && this.teamOf(a) === this.teamOf(b); }
+  // ניקוד שתי הקבוצות ומי מובילה (win: 0 / 1, או -1 בתיקו)
+  teamInfo() {
+    const st = this.standings(), of = (t) => st.filter((x) => x.team === t), sum = (t, f) => of(t).reduce((a, x) => a + f(x), 0), both = (f) => [f(0), f(1)];
+    let s, tie = [0, 0];
+    if (this.soc) s = [...this.soc.score];
+    else if (this.mini === 'crown') s = both((t) => Math.floor(sum(t, (x) => x.kos) / 10));
+    else if (this.mini === 'tag') s = both((t) => sum(t, (x) => x.kos));
+    else if (this.battle) {
+      s = both((t) => sum(t, (x) => Math.max(0, x.lives)));
+      tie = this.mini === 'floor' ? both((t) => Math.max(0, ...of(t).map((x) => x.out))) : both((t) => sum(t, (x) => x.kos));
+    } else {
+      // מירוץ: n נקודות לראשון, n-1 לשני וכן הלאה. קבוצות לא שוות – לפי ממוצע
+      const pts = new Map(st.map((x, i) => [x, this.over && !x.fin ? 0 : st.length - i])), even = of(0).length === of(1).length;
+      s = both((t) => { const v = sum(t, (x) => pts.get(x)); return even ? v : Math.round((v / (of(t).length || 1)) * 10) / 10; });
+      tie = both((t) => (st[0] && st[0].team === t ? 1 : 0));
+    }
+    const d = s[0] - s[1] || tie[0] - tie[1];
+    return { s, win: d > 0 ? 0 : d < 0 ? 1 : -1, st };
+  }
+
+  // מיקום בבעיטת פתיחה: כל קבוצה בחצי שלה, עם הפנים למרכז
+  kickPos(id) {
+    const P = this.level.pitch, t = this.teamOf(id) ?? 0, l = this.order.filter((x) => this.teamOf(x) === t), i = Math.max(0, l.indexOf(id)), n = l.length || 1;
+    const side = t === 0 ? -1 : 1, gap = Math.min(11, (P.W - 22) / n), x = (i - (n - 1) / 2) * gap * -side;
+    return { pos: new THREE.Vector3(x, 1.1, side * P.L * (0.2 + (i % 2) * 0.09)), yaw: t === 0 ? 0 : Math.PI };
+  }
+  onGoal(team, id) {
+    const P = this.level.pitch, z = (team === 0 ? 1 : -1) * (P.L / 2 + 2), at = new THREE.Vector3(0, 3, z), who = this.who(id), col = new THREE.Color(TEAMS[team].c).getHex();
+    this.boom(at);
+    this.burst(at, 120, 30, [col, 0xffffff, col], 1.3);
+    this.confetti(this.phys, 60);
+    this.shake = 1; this.hype = 1.6; this.hudT = 0;
+    sfx.goal();
+    if (id === net.myId) this.kos++; else if (who && who.isBot) who.kos++;
+    banner('גול!', team === this.myTeam ? 'win' : 'lose', 2200);
+    showMsg(id === net.myId ? 'הבקעת!' : who && who.name ? `${who.name} הבקיע ל${TEAMS[team].one}` : `שער עצמי! נקודה ל${TEAMS[team].one}`, 2600);
+  }
+  toggleBallCam() {
+    ballCam = !ballCam;
+    store.set('ballCam', ballCam);
+    hud.cam.classList.toggle('on', ballCam);
+    showMsg(ballCam ? 'מצלמת כדור: פועלת' : 'מצלמת כדור: כבויה', 1100);
   }
 
   teamRespawn(send) {
@@ -439,7 +510,7 @@ class Game {
   addHit(b, self) {
     b.addEventListener('collide', (e) => {
       const r = e.body.remote;
-      if (!r || r === self || this.time - self.hitT < 0.3) return;
+      if (!r || r === self || this.time - self.hitT < 0.3 || this.mates(r.id, self === this ? net.myId : self.id)) return;
       let nx = b.position.x - r.pos.x, nz = b.position.z - r.pos.z;
       const l = Math.hypot(nx, nz) || 1;
       nx /= l; nz /= l;
@@ -536,6 +607,7 @@ class Game {
     if (m.k === 'horn') sfx.horn(clamp(Math.round(m.h) || 1, 1, 4));
     if (m.k === 'ko' && this.battle) this.onKo(m.who ?? m.from, m.by);
     if (m.k === 'mn' && this.mini && m.from === 0) this.onMini(m);
+    if (m.k === 'tg' && this.mini === 'tag' && m.from === 0) this.onTag(m);
   }
 
   emote(i) {
@@ -574,7 +646,7 @@ class Game {
   onItem(m) {
     const b = this.car.body, who = this.remotes.get(m.from)?.name || 'שחקן';
     if (m.it === 4 && Array.isArray(m.p)) { this.addOil(+m.p[0] || 0, +m.p[1] || 0, +m.p[2] || 0, false); return; }
-    if (this.gone || this.fin) return;
+    if (this.gone || this.fin || this.mates(m.from, net.myId)) return; // בלי לפגוע בקבוצה שלך
     if (this.shieldT > 0) { if (m.it === 5) showMsg('המגן חסם את הברק!', 1200); return; }
     if (m.it === 3 && Array.isArray(m.p)) {
       const dx = b.position.x - m.p[0], dz = b.position.z - m.p[2], d = Math.hypot(dx, dz);
@@ -630,6 +702,7 @@ class Game {
   updateMini(dt, tRace) {
     const all = [this.meProxy, ...this.remotes.values()].filter((o) => o.has && !o.gone);
     const near = (a, c, d) => Math.hypot(a.pos.x - c.pos.x, a.pos.z - c.pos.z) < d && Math.abs(a.pos.y - c.pos.y) < 2.6;
+    if (this.mini === 'tag' && this.teams) { this.updateTagTeams(tRace, all, near); return; }
     if (net.isHost && tRace > 0 && !this.over) {
       let changed = false;
       if (this.mini === 'tag') {
@@ -648,7 +721,7 @@ class Game {
         const C = this.level.crownPos, h = this.who(this.holder);
         if (this.holder !== -1 && (!h || !h.has || h.gone || h.pos.y < -5)) { this.holder = -1; changed = true; } // נפל עם הכתר – חוזר למרכז
         else if (this.holder === -1) { for (const c of all) if (Math.hypot(c.pos.x - C.x, c.pos.z - C.z) < 3.2 && Math.abs(c.pos.y - C.y) < 4.5) { this.holder = c.id; this.holdCd = 1.5; changed = true; break; } }
-        else if (this.holdCd <= 0) for (const c of all) if (c.id !== this.holder && near(c, h, 3.8)) { this.holder = c.id; this.holdCd = 1.5; changed = true; break; }
+        else if (this.holdCd <= 0) for (const c of all) if (c.id !== this.holder && !this.mates(c.id, this.holder) && near(c, h, 3.8)) { this.holder = c.id; this.holdCd = 1.5; changed = true; break; }
       }
       this.miniT -= dt;
       if (changed || this.miniT <= 0) {
@@ -674,12 +747,49 @@ class Game {
       if (!this.over && tRace > 0 && mine) this.kos += dt * 10;
       for (const b of this.bots) { const bh = this.holder === b.id; b.car.speedMul = bh ? 0.82 : 1; if (bh && !this.over && tRace > 0) b.kos += dt * 10; }
       for (const r of this.remotes.values()) top = Math.max(top, r.kos);
+      if (this.teams) top = Math.max(...this.teamInfo().s) * 10; // בקבוצות סופרים יחד
       if (!this.over && (top >= 600 || tRace > 180)) this.finishMatch();
       // הכתר: מרחף במרכז, או מעל מי שמחזיק בו
       const h = this.who(this.holder), C = this.level.crownPos;
       if (h && h.has) this.crown.position.set(h.pos.x, h.pos.y + 2.5, h.pos.z); else this.crown.position.set(C.x, C.y + 0.4 + Math.sin(this.time * 3) * 0.25, C.z);
       this.crown.rotation.y += dt * 2.5;
     }
+  }
+  // תופסת בקבוצות: קבוצה אחת תופסת והשנייה בורחת, ובאמצע המשחק מתחלפים. כל תפיסה = נקודה, והנתפס ממשיך לשחק
+  updateTagTeams(tRace, all, near) {
+    const HALF = 65, half = tRace < HALF ? 0 : 1, ch = (this.gid + half) % 2;
+    if (tRace > 0 && (this.chase !== ch || this.itsN !== this.order.length)) {
+      const swap = this.chase !== ch;
+      this.chase = ch; this.itsN = this.order.length;
+      this.its = new Set(this.order.filter((id) => this.teamOf(id) === ch));
+      this.amIt = this.its.has(net.myId);
+      this.vis.setMark(this.amIt);
+      for (const r of this.remotes.values()) r.vis.setMark(this.its.has(r.id));
+      if (swap) { banner(this.amIt ? 'תפסו אותם!' : 'ברחו!', this.amIt ? 'ko' : 'lose', 1800); sfx.beep(true); }
+    }
+    if (net.isHost && !this.over && tRace - half * HALF > 5) for (const c of all) {
+      if (this.its.has(c.id) || this.time - (this.tagT[c.id] ?? -9) < 3) continue;
+      const t = all.find((o) => this.its.has(o.id) && near(o, c, 3.8));
+      if (!t) continue;
+      this.tagT[c.id] = this.time;
+      this.tags[t.id] = (this.tags[t.id] || 0) + 1;
+      const m = { k: 'tg', id: c.id, by: t.id, tg: { ...this.tags } };
+      net.sendEvent(m);
+      this.onTag(m);
+    }
+    this.kos = Number(this.tags[net.myId]) || 0;
+    this.car.speedMul = this.amIt ? 1.2 : 1; this.car.regen = this.amIt ? 26 : 16;
+    for (const b of this.bots) { b.car.speedMul = this.its.has(b.id) ? 1.2 : 1; b.kos = Number(this.tags[b.id]) || 0; }
+    if (!this.over && tRace > HALF * 2) this.finishMatch();
+  }
+  onTag(m) {
+    if (m.tg && typeof m.tg === 'object') this.tags = { ...m.tg };
+    const v = this.who(m.id), t = this.who(m.by);
+    if (v) this.boom(v.pos);
+    if (m.id === net.myId) { banner('נתפסת!', 'lose', 1300); this.respawn(true); }
+    else if (m.by === net.myId) { banner('תפסת!', 'ko', 1200); sfx.ko(); }
+    else if (v && t) showMsg(`${t.name} תפס את ${v.name}`, 1300);
+    if (v && v.isBot) v.respawn(this, true);
   }
   onMini(m) {
     if (this.mini === 'tag') {
@@ -710,8 +820,9 @@ class Game {
       const t = nearest((o) => this.its.has(o.id));
       return t ? { x: t.pos.x, z: t.pos.z, flee: true } : { x: 0, z: 0 };
     }
-    if (this.holder === b.id) { const t = nearest(() => true); return t ? { x: t.pos.x, z: t.pos.z, flee: true } : null; }
+    if (this.holder === b.id) { const t = nearest((o) => !this.mates(o.id, b.id)); return t ? { x: t.pos.x, z: t.pos.z, flee: true } : null; }
     const h = this.who(this.holder);
+    if (h && this.mates(h.id, b.id)) return null; // הכתר אצל חבר קבוצה: מגינים עליו ונוגחים ביריבים
     return h && h.has ? { x: h.pos.x, z: h.pos.z } : { x: this.level.crownPos.x, z: this.level.crownPos.z };
   }
 
@@ -728,15 +839,22 @@ class Game {
 
   finishMatch() {
     this.over = true;
-    const st0 = this.standings(), won = !!st0[0]?.me && !(this.mode === 'vs' && !this.fin);
+    const st0 = this.standings(), ti = this.teams ? this.teamInfo() : null;
+    const won = ti ? ti.win === this.myTeam : !!st0[0]?.me && !(this.mode === 'vs' && !this.fin);
     // חגיגה: המצלמה מקיפה את המנצח, קונפטי וכרזה
-    this.cele = { id: st0[0] ? st0[0].id : net.myId, a: this.camYaw + Math.PI };
+    const star = ti ? st0.find((x) => x.team === ti.win && (x.lives === undefined || x.lives > 0)) || st0.find((x) => x.me) : st0[0];
+    this.cele = { id: star ? star.id : net.myId, a: this.camYaw + Math.PI };
     this.spec = null;
-    if (won) { banner('ניצחון!', 'win', 3000); sfx.win(); } else { banner(st0.length > 1 ? `מקום ${st0.findIndex((x) => x.me) + 1}` : 'נגמר!', 'lose', 3000); sfx.lose(); }
+    if (won) { banner('ניצחון!', 'win', 3000); sfx.win(); } else if (ti) { banner(ti.win < 0 ? 'תיקו!' : `${TEAMS[ti.win].n} ניצחו`, 'lose', 3000); sfx.lose(); } else { banner(st0.length > 1 ? `מקום ${st0.findIndex((x) => x.me) + 1}` : 'נגמר!', 'lose', 3000); sfx.lose(); }
     setTimeout(() => {
       if (game !== this) return;
       const st = this.standings(), place = st.findIndex((x) => x.me) + 1, n = st.length;
-      if (n >= 2) {
+      if (this.teams) {
+        const res = this.teamInfo().win, r = res < 0 ? 1 : res === this.myTeam ? 2 : 0;
+        const hum = [0, 1].every((t) => net.players.some((pl) => !pl.bot && this.teamOf(pl.id) === t)); // שחקן אמיתי בכל קבוצה
+        this.credit = account.gain({ tr: hum ? [1, 2, 3][r] : 0, coins: hum && r === 2 ? 4 : 0, xp: [30, 45, 60][r] });
+        this.credit.bots = !hum;
+      } else if (n >= 2) {
         // תגמול קטן בכוונה – כדי שלא ישתלם לחברים להפסיד בכוונה אחד לשני. מול בוטים בלבד אין גביעים
         const humans = net.players.filter((pl) => !pl.bot).length >= 2;
         const dnf = this.mode === 'vs' && !this.fin, win = place === 1 && !dnf;
@@ -804,10 +922,21 @@ class Game {
   }
 
   standings() {
+    const l = this.rank();
+    if (this.teams) for (const x of l) x.team = this.teamOf(x.id);
+    return l;
+  }
+  rank() {
+    if (this.soccer) {
+      const list = [{ id: net.myId, name: me.name || 'אני', kos: this.kos, me: true }];
+      for (const r of this.remotes.values()) list.push({ id: r.id, name: r.name, kos: r.kos });
+      return list.sort((a, b) => b.kos - a.kos);
+    }
     if (this.mini === 'tag' || this.mini === 'crown') {
       const list = [{ id: net.myId, name: me.name || 'אני', lives: 1, kos: Math.round(this.kos), out: this.out, me: true }];
       for (const r of this.remotes.values()) list.push({ id: r.id, name: r.name, lives: 1, kos: Math.round(r.kos), out: r.out });
       if (this.mini === 'crown') return list.sort((a, b) => b.kos - a.kos);
+      if (this.teams) return list.sort((a, b) => b.kos - a.kos);
       // תופסת: מי שלא נתפס ראשון; בין התופסים – מי שתפס יותר, ואז מי שנתפס מאוחר יותר
       return list.sort((a, b) => (!a.out && !b.out ? 0 : !a.out ? -1 : !b.out ? 1 : b.kos - a.kos || b.out - a.out));
     }
@@ -827,7 +956,7 @@ class Game {
     this.tRace = tRace;
     const inp = input.read();
     const spectating = this.updateSpec();
-    const locked = tRace < 0 || spectating || (this.over && this.mode === 'vs');
+    const halt = tRace < 0 || (this.over && this.mode === 'vs') || (this.soc !== null && this.soc.locked(tRace)), locked = halt || spectating;
     if (this.noBoost) inp.boost = false;
     this.pendingJump ||= inp.jump;
     const car = this.car, body = car.body, level = this.level;
@@ -849,9 +978,11 @@ class Game {
       if (!this.gone) { car.step(H, inp, locked); if (car.didJump) sfx.jump(); }
       this.meProxy.attach.set(0, 0.3, 0).applyQuaternion(_q.copy(body.quaternion)).add(body.position);
       if (this.mode === 'chain') this.applyChain();
-      for (const b of this.bots) b.step(H, tRace < 0 || (this.over && this.mode === 'vs'), this);
+      for (const b of this.bots) b.step(H, halt, this);
+      if (this.soc) this.soc.step(tRace - (n - 1 - i) * H);
       this.world.step(H);
     }
+    if (this.soc) this.soccerFrame(dt, tRace, inp, locked);
     this.phys.copy(body.position);
     const p = this.phys;
     for (const b of this.bots) b.post(dt, this, tRace, net);
@@ -916,11 +1047,15 @@ class Game {
       if (all || (this.endIn !== null && this.endIn <= 0)) this.finishMatch();
     }
     // קרב: נגמר כשנשאר שחקן אחד, או אחרי 4 דקות
-    if (this.mini && this.mini !== 'floor') this.updateMini(dt, tRace);
+    if (this.soc) { if (this.soc.over && !this.over) this.finishMatch(); }
+    else if (this.mini && this.mini !== 'floor') this.updateMini(dt, tRace);
     else if (this.battle && !this.over && tRace > 3) {
       let alive = this.lives > 0 ? 1 : 0;
-      for (const r of this.remotes.values()) if (r.lives > 0) alive++;
-      if (alive <= (this.order.length >= 2 ? 1 : 0) || tRace > 240) this.finishMatch();
+      const side = [0, 0];
+      if (this.lives > 0) side[this.myTeam ?? 0]++;
+      for (const r of this.remotes.values()) if (r.lives > 0) { alive++; side[this.teamOf(r.id) ?? 0]++; }
+      // בקבוצות: נגמר כשנשארה רק קבוצה אחת
+      if ((this.teams ? !side[0] || !side[1] : alive <= (this.order.length >= 2 ? 1 : 0)) || tRace > 240) this.finishMatch();
     }
     this.floorT -= dt;
     if (this.floorT <= 0) { this.floorT = 0.25; this.floorY = level.floorNear(p); }
@@ -968,10 +1103,44 @@ class Game {
     if (this.sendT <= 0) {
       this.sendT = 1 / 30;
       const q = body.quaternion, v = body.velocity, r2 = (x) => Math.round(x * 100) / 100, r3 = (x) => Math.round(x * 1000) / 1000;
-      net.sendState([r2(p.x), r2(p.y), r2(p.z), r3(q.x), r3(q.y), r3(q.z), r3(q.w), r2(v.x), r2(v.y), r2(v.z), (car.boosting ? 1 : 0) | (car.supported ? 0 : 2) | (this.gone ? 4 : 0), this.battle ? this.lives : this.cp, this.battle ? Math.round(this.kos) : Math.round(this.progress()), this.battle ? this.out : this.fin, this.gid]);
+      net.sendState([r2(p.x), r2(p.y), r2(p.z), r3(q.x), r3(q.y), r3(q.z), r3(q.w), r2(v.x), r2(v.y), r2(v.z), (car.boosting ? 1 : 0) | (car.supported ? 0 : 2) | (this.gone ? 4 : 0), this.battle ? this.lives : this.cp, this.battle ? Math.round(this.kos) : Math.round(this.progress()), this.battle ? this.out : this.fin, this.gid, ...(this.soc ? this.soc.pack(tRace) : [])]);
     }
 
     this.updateHud(dt, tRace, speed);
+  }
+
+  // כדורגל: כדור, משטחי ניטרו, קהל ומצלמת כדור
+  soccerFrame(dt, tRace, inp, locked) {
+    const S = this.soc, p = this.car.body.position, car = this.car, lv = this.level;
+    if (inp.respawn) this.toggleBallCam();
+    S.frame(dt, tRace, this.acc / H);
+    for (const rf of lv.refills) {
+      rf.cd -= dt;
+      rf.mesh.visible = rf.cd <= 0;
+      rf.mesh.rotation.y += dt * 2.2;
+      if (rf.cd <= 0 && !locked && car.boost < 97 && p.y < 3 && Math.hypot(p.x - rf.pos.x, p.z - rf.pos.z) < 2.7) { rf.cd = 6; car.boost = 100; sfx.coin(); }
+    }
+    this.hype = Math.max(0, this.hype - dt * 0.45);
+    if (lv.crowd) lv.crowd.position.y = Math.abs(Math.sin(this.time * 9)) * 0.8 * Math.min(1, this.hype);
+    // שובל מאחורי כדור מהיר, בצבע הקבוצה שנגעה אחרונה
+    if (!S.hidden && S.vel.length() > 24) {
+      _v.copy(S.pos); _v.x += (Math.random() - 0.5) * 1.6; _v.y += (Math.random() - 0.5) * 1.6; _v.z += (Math.random() - 0.5) * 1.6;
+      this.particles.emit(_v, _v2.set(0, 0.5, 0), _tc.set(S.lastTeam >= 0 ? TEAMS[S.lastTeam].c : '#ffffff'), 0.6, 2);
+    }
+  }
+  // סימון בקצה המסך כשהכדור מחוץ לתמונה
+  updateBallPtr() {
+    const S = this.soc;
+    let off = false;
+    if (!S.hidden && !this.cele) {
+      _v.copy(S.pos).project(camera);
+      let x = _v.x, y = _v.y;
+      const behind = _v.z > 1;
+      if (behind) { x = -x; y = -Math.abs(y) - 0.2; }
+      off = behind || Math.abs(x) > 0.97 || Math.abs(y) > 0.95;
+      if (off) { const m = Math.max(Math.abs(x), Math.abs(y)) || 1; hud.ptr.style.left = `${(x / m) * 45 + 50}%`; hud.ptr.style.top = `${50 - (y / m) * 38}%`; }
+    }
+    hud.ptr.classList.toggle('hidden', !off);
   }
 
   attachOf(id, out) {
@@ -1000,16 +1169,28 @@ class Game {
     _v.set(0, 0, 1).applyQuaternion(Q);
     let yawT = this.camYaw;
     if (onGround) { if (Math.hypot(_v.x, _v.z) > 0.3) yawT = Math.atan2(_v.x, _v.z); } else if (hs > 6) yawT = Math.atan2(v.x, v.z);
+    const S = this.soc && !sr ? this.soc : null, bc = !!S && ballCam && !S.hidden;
+    if (bc && Math.hypot(S.pos.x - P.x, S.pos.z - P.z) > 3.4) yawT = Math.atan2(S.pos.x - P.x, S.pos.z - P.z);
     let d = yawT - this.camYaw;
     d = Math.atan2(Math.sin(d), Math.cos(d));
-    this.camYaw += d * (1 - Math.exp(-dt * 5));
+    this.camYaw += d * (1 - Math.exp(-dt * (bc ? 7 : 5)));
     const sp = Math.hypot(v.x, v.y, v.z), dist = 8.5 + sp * 0.06, sn = Math.sin(this.camYaw), cs = Math.cos(this.camYaw);
     this.camPos.x = P.x - sn * dist;
     this.camPos.z = P.z - cs * dist;
     this.camPos.y += (P.y + 3.5 - this.camPos.y) * (1 - Math.exp(-dt * 7));
     camera.position.copy(this.camPos);
+    if (S) {
+      // המצלמה נשארת בתוך המגרש: כשהיא נדחקת אל הקיר היא עולה במקום להתרחק
+      const L = S.P, inGoal = Math.abs(P.z) > L.L / 2 - 1 && Math.abs(P.x) < L.GW / 2;
+      const mx = (inGoal ? L.GW : L.W) / 2 - 0.7, mz = L.L / 2 + (inGoal ? L.GD : 0) - 0.7;
+      let cx = clamp(camera.position.x, -mx, mx), cz = clamp(camera.position.z, -mz, mz);
+      const cut = Math.abs(cx) + Math.abs(cz) - (L.W / 2 + L.L / 2 - L.C - 1.2); // פינה אלכסונית
+      if (cut > 0 && !inGoal) { cx -= (Math.sign(cx) * cut) / 2; cz -= (Math.sign(cz) * cut) / 2; }
+      const lost = Math.hypot(cx - camera.position.x, cz - camera.position.z);
+      camera.position.set(cx, inGoal ? Math.min(L.GH - 0.8, camera.position.y + lost * 0.3) : camera.position.y + lost * 0.6, cz);
+    }
     if (this.shake > 0) { camera.position.x += (Math.random() - 0.5) * this.shake; camera.position.y += (Math.random() - 0.5) * this.shake; camera.position.z += (Math.random() - 0.5) * this.shake; }
-    camera.lookAt(P.x + sn * 5, P.y + 1.3, P.z + cs * 5);
+    camera.lookAt(P.x + sn * 5, P.y + 1.3 + (bc ? clamp((S.pos.y - P.y) * 0.3, 0, 5) : 0), P.z + cs * 5);
     this.fov += (62 + Math.min(24, sp * 0.5) - this.fov) * Math.min(1, dt * 4);
     camera.fov = this.fov;
     camera.updateProjectionMatrix();
@@ -1017,15 +1198,17 @@ class Game {
 
   updateHud(dt, tRace, speed) {
     // ספירה לאחור
-    const c = tRace < 0 ? Math.ceil(-tRace) : tRace < 0.9 ? 0 : -1;
+    const tc = this.soc ? (this.over || this.soc.endAt !== null ? 9 : tRace - this.soc.kt) : tRace; // בכדורגל יש ספירה גם אחרי כל שער
+    const c = tc < 0 ? Math.ceil(-tc) : tc < 0.9 ? 0 : -1;
     if (c !== this.lastCount) {
       this.lastCount = c;
       hud.count.classList.toggle('hidden', c < 0);
       hud.count.textContent = c > 3 ? '' : c > 0 ? c : 'צא!';
       if (c >= 0 && c <= 3) sfx.beep(c === 0);
     }
-    const cap = this.mini === 'tag' ? 150 : this.mini === 'crown' ? 180 : 240;
-    hud.timer.textContent = this.battle ? fmt(clamp(cap - tRace, 0, cap) * 1000).slice(0, 4) : fmt(this.fin || Math.max(0, tRace * 1000));
+    if (this.soc) this.updateBallPtr();
+    const cap = this.mini === 'tag' ? (this.teams ? 130 : 150) : this.mini === 'crown' ? 180 : 240;
+    hud.timer.textContent = this.soc ? this.soc.clockText() : this.battle ? fmt(clamp(cap - tRace, 0, cap) * 1000).slice(0, 4) : fmt(this.fin || Math.max(0, tRace * 1000));
     hud.nitroFill.style.width = `${this.car.boost.toFixed(0)}%`;
     hud.nitro.classList.toggle('low', this.car.boost < 12);
     hud.nitro.classList.toggle('on', this.car.boosting);
@@ -1038,7 +1221,15 @@ class Game {
     this.hudT -= dt;
     if (this.hudT <= 0) {
       this.hudT = 0.3;
-      const st = this.standings();
+      const ti = this.teams ? this.teamInfo() : null, st = ti ? ti.st : this.standings();
+      if (ti) hud.teamBar.innerHTML = `<b class="t0">${ti.s[0]}</b><em dir="rtl">אתם ${TEAMS[this.myTeam ?? 0].n}</em><b class="t1">${ti.s[1]}</b>`;
+      const dot = (x) => (ti ? `<i class="dot t${x.team}"></i>` : '');
+      if (this.soc) {
+        hud.info.textContent = this.over ? '' : this.soc.ot ? 'הארכה – השער הבא מנצח!' : tRace < 5 ? (isTouch ? 'כפתור 🎥 – מצלמת כדור' : 'R (או Y בשלט) – מצלמת כדור') : '';
+        hud.board.innerHTML = st.map((x) => `<li class="${x.me ? 'me' : ''}">${dot(x)}${esc(x.name)}<span>${x.kos ? '⚽ ' + x.kos : ''}</span></li>`).join('');
+        if (!$('#results').classList.contains('hidden')) fillResults();
+        return;
+      }
       const sr = this.spec != null ? this.remotes.get(this.spec) : null;
       hud.info.textContent = sr ? `👁 צופה ב־${sr.name}${this.remotes.size > 1 ? ' · רווח / A להחלפה' : ''}`
         : this.laps && !this.fin ? `הקפה ${Math.min(this.laps, this.lap + 1)} / ${this.laps}${this.endIn !== null && !this.over ? ` · נגמר בעוד ${Math.max(0, Math.ceil(this.endIn))} שנ'` : ''}`
@@ -1047,24 +1238,25 @@ class Game {
         const el = hud.battle, nameOf = (id) => (id === net.myId ? 'אצלך' : 'אצל ' + (this.remotes.get(id)?.name || '…'));
         if (this.mini === 'tag') {
           const it = this.its.has(net.myId), clean = this.order.filter((id) => !this.its.has(id)).length;
-          el.innerHTML = `<b>${!this.its.size ? 'מתכוננים…' : it ? 'אתה התופס! תפוס את כולם' : 'ברח מהתופסים!'}</b><small>נשארו ${clean} חופשיים${it ? ` · תפסת ${this.kos}` : ''}</small>`;
+          if (ti) el.innerHTML = `<b>${!this.its.size ? 'מתכוננים…' : it ? 'הקבוצה שלך תופסת!' : 'ברחו מהתופסים!'}</b><small>${tRace < 65 ? `מתחלפים בעוד ${Math.max(0, Math.ceil(65 - tRace))} שנ'` : 'סיבוב אחרון'} · תפסת ${this.kos}</small>`;
+          else el.innerHTML = `<b>${!this.its.size ? 'מתכוננים…' : it ? 'אתה התופס! תפוס את כולם' : 'ברח מהתופסים!'}</b><small>נשארו ${clean} חופשיים${it ? ` · תפסת ${this.kos}` : ''}</small>`;
           el.classList.toggle('hot', it);
         } else if (this.mini === 'crown') {
-          el.innerHTML = `<b>👑 ${this.holder === -1 ? 'הכתר חופשי – רוצו אליו!' : 'הכתר ' + nameOf(this.holder)}</b><small>הנקודות שלך: ${Math.floor(this.kos / 10)} / 60</small>`;
+          el.innerHTML = `<b>👑 ${this.holder === -1 ? 'הכתר חופשי – רוצו אליו!' : 'הכתר ' + nameOf(this.holder)}</b><small>${ti ? `נקודות לקבוצה: ${ti.s[this.myTeam ?? 0]}` : `הנקודות שלך: ${Math.floor(this.kos / 10)}`} / 60</small>`;
           el.classList.toggle('gold', this.holder === net.myId);
         } else el.innerHTML = `<b>${this.out ? 'נפלת!' : 'הרצפה נעלמת – הישארו למעלה'}</b><small>נשארו ${st.filter((x) => !x.out).length} שחקנים</small>`;
-        hud.board.innerHTML = st.map((x, i) => `<li class="${x.me ? 'me' : ''}">${i + 1}. ${esc(x.name)}<span>${this.mini === 'crown' ? Math.floor(x.kos / 10) : this.mini === 'tag' ? (x.out ? '🔴 ' + x.kos : '🟢') : x.out ? '✖' : '🟢'}</span></li>`).join('');
+        hud.board.innerHTML = st.map((x, i) => `<li class="${x.me ? 'me' : ''}">${dot(x)}${i + 1}. ${esc(x.name)}<span>${this.mini === 'crown' ? Math.floor(x.kos / 10) : this.mini === 'tag' ? (ti ? x.kos : x.out ? '🔴 ' + x.kos : '🟢') : x.out ? '✖' : '🟢'}</span></li>`).join('');
         if (!$('#results').classList.contains('hidden')) fillResults();
         return;
       }
       if (this.battle) {
         hud.battle.innerHTML = `<b>${'❤'.repeat(Math.max(0, this.lives))}<s>${'❤'.repeat(3 - Math.max(0, this.lives))}</s></b><small>הפלות: ${this.kos}</small>`;
-        hud.board.innerHTML = st.map((x, i) => `<li class="${x.me ? 'me' : ''}">${i + 1}. ${esc(x.name)}<span>${x.out ? '✖' : '❤'.repeat(Math.max(0, x.lives))} · ${x.kos}</span></li>`).join('');
+        hud.board.innerHTML = st.map((x, i) => `<li class="${x.me ? 'me' : ''}">${dot(x)}${i + 1}. ${esc(x.name)}<span>${x.out ? '✖' : '❤'.repeat(Math.max(0, x.lives))} · ${x.kos}</span></li>`).join('');
         if (!$('#results').classList.contains('hidden')) fillResults();
         return;
       }
       if (this.isRace) hud.rank.innerHTML = `${st.findIndex((x) => x.me) + 1}<small>/${st.length}</small>`;
-      hud.board.innerHTML = st.map((x, i) => `<li class="${x.me ? 'me' : ''}">${i + 1}. ${esc(x.name)}<span>${x.fin ? fmt(x.fin) : ''}</span></li>`).join('');
+      hud.board.innerHTML = st.map((x, i) => `<li class="${x.me ? 'me' : ''}">${dot(x)}${i + 1}. ${esc(x.name)}<span>${x.fin ? fmt(x.fin) : ''}</span></li>`).join('');
       if (!$('#results').classList.contains('hidden')) fillResults();
     }
   }
@@ -1081,6 +1273,9 @@ class Game {
     for (const r of this.rings) { r.mesh.geometry.dispose(); r.mesh.material.dispose(); }
     if (this.crown) this.crown.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); });
     hud.battle.className = 'hidden';
+    if (this.soc) this.soc.dispose();
+    document.body.classList.remove('teams');
+    for (const el of [hud.teamBar, hud.cam, hud.ptr]) el.classList.add('hidden');
     $('#banner').className = '';
     for (const o of this.oils) { o.mesh.geometry.dispose(); o.mesh.material.dispose(); }
     this.shield.geometry.dispose(); this.shield.material.dispose();
@@ -1092,11 +1287,15 @@ class Game {
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const showroom = new Showroom();
 let game = null, currentGame = null, lobbyMode = 'race', screen = 'menu', garageFrom = 'menu';
-const lobbyLevel = { race: 1, chain: 1, vs: 1, battle: 1, mini: 1 };
-const MAXL = { race: RACE_LEVELS, chain: CHAIN_LEVELS, vs: VS_MAPS, battle: BATTLE_MAPS, mini: 399 };
+const lobbyLevel = { race: 1, chain: 1, vs: 1, battle: 1, mini: 1, soccer: 1 };
+// קבוצות: המארח מפעיל, וכל שחקן שייך לקבוצה 0 או 1
+let teamsOn = false;
+const TEAM_MODES = new Set(['vs', 'battle', 'mini', 'soccer']);
+const teamsReady = () => teamsOn && !net.offline && net.teamCount().every((n) => n > 0);
+const MAXL = { race: RACE_LEVELS, chain: CHAIN_LEVELS, vs: VS_MAPS, battle: BATTLE_MAPS, mini: 399, soccer: SOCCER_MAPS };
 const CATS = { vs: VS_CATS, mini: MINI_CATS }, SPLIT = { vs: vsSplit, mini: miniSplit };
 const maxLevel = (mode) => MAXL[mode] || 1;
-const isMaps = (mode) => mode === 'vs' || mode === 'battle' || mode === 'mini'; // מצבים עם מפות פתוחות (בלי התקדמות)
+const isMaps = (mode) => mode === 'vs' || mode === 'battle' || mode === 'mini' || mode === 'soccer'; // מצבים עם מפות פתוחות (בלי התקדמות)
 const unlocked = (mode) => (isMaps(mode) ? maxLevel(mode) : Math.min(maxLevel(mode), (account.profile[mode] || 0) + 1));
 
 // תמונת תצוגה מקדימה של מפה: המסלול מלמעלה
@@ -1186,7 +1385,9 @@ function show(name) {
 }
 
 function refreshShowroom() {
-  showroom.setCars(screen === 'lobby' || (screen === 'garage' && garageFrom === 'lobby') ? net.players : [{ name: me.name, skin: me.skin }]);
+  const inRoom = screen === 'lobby' || (screen === 'garage' && garageFrom === 'lobby');
+  const list = teamsOn && !net.offline ? net.players.map((p) => ({ ...p, ring: TEAMS[p.team ? 1 : 0].c })).sort((a, b) => (a.team || 0) - (b.team || 0)) : net.players;
+  showroom.setCars(inRoom ? list : [{ name: me.name, skin: me.skin }]);
 }
 
 function readName() {
@@ -1419,21 +1620,23 @@ function renderLobby() {
   $('#btnPublic').classList.toggle('on', !!net.isPublic);
   $('#btnPublic span').textContent = net.isPublic ? 'חדר ציבורי 🌍' : 'חדר פרטי 🔒';
   renderBots();
-  $('#players').innerHTML = net.players.map((p) => `<li><i style="background:${esc(p.skin?.color || '#fff')}"></i>${esc(p.name)}<em>${p.bot ? `בוט · רמה ${p.lvl}` : ''}${p.id === 0 ? 'מארח' : ''}${p.id === net.myId ? ' (אני)' : ''}</em></li>`).join('');
+  renderTeams();
+  if (!teamsOn || net.offline) $('#players').innerHTML = net.players.map((p) => `<li><i style="background:${esc(p.skin?.color || '#fff')}"></i>${esc(p.name)}<em>${p.bot ? `בוט · רמה ${p.lvl}` : ''}${p.id === 0 ? 'מארח' : ''}${p.id === net.myId ? ' (אני)' : ''}</em></li>`).join('');
   if (net.offline && lobbyMode !== 'race') lobbyMode = 'race'; // שאר המצבים רק בחדר אמיתי
   document.querySelectorAll('.mode').forEach((b) => {
     const multi = b.dataset.mode !== 'race';
     b.classList.toggle('on', b.dataset.mode === lobbyMode);
     b.disabled = !net.isHost || (multi && net.offline);
-    b.classList.toggle('off', multi && net.offline);
+    b.classList.toggle('off', (multi && net.offline) || (b.dataset.mode === 'soccer' && !teamsReady()));
   });
   const needMore = lobbyMode !== 'race' && net.players.length < 2;
+  const needTeams = !needMore && !teamsReady() && (lobbyMode === 'soccer' || (teamsOn && TEAM_MODES.has(lobbyMode)));
   $('#btnStart').classList.toggle('hidden', !net.isHost);
-  $('#btnStart').disabled = needMore;
-  $('#btnStart span').textContent = needMore ? 'מחכים לשחקן נוסף…' : 'התחל משחק';
+  $('#btnStart').disabled = needMore || needTeams;
+  $('#btnStart span').textContent = needMore ? 'מחכים לשחקן נוסף…' : needTeams ? 'צריך שחקן בכל קבוצה' : teamsOn && TEAM_MODES.has(lobbyMode) ? 'התחל משחק קבוצתי' : 'התחל משחק';
   $('#netNote').textContent = net.isHost && !net.offline && net.relayState === 'denied'
     ? 'חיבור הגיבוי כבוי: חברים ברשתות מסוימות לא יצליחו להצטרף עד שיעודכנו כללי ה‑Firebase (ראו README).' : '';
-  $('#chainNote').textContent = net.offline ? 'מירוץ חברים, קרב ושרשרת משחקים בחדר: צרו חדר והזמינו לפחות חבר אחד.' : needMore ? 'שלחו את הקישור לחבר – המצב הזה מתחיל כשיש לפחות שני שחקנים בחדר.' : '';
+  $('#chainNote').textContent = net.offline ? 'מירוץ חברים, קרב ושרשרת משחקים בחדר: צרו חדר והזמינו לפחות חבר אחד.' : needMore ? 'שלחו את הקישור לחבר – המצב הזה מתחיל כשיש לפחות שני שחקנים בחדר.' : teamsOn && !TEAM_MODES.has(lobbyMode) ? 'במצב הזה אין קבוצות. הקבוצות פועלות במירוץ חברים, בקרב, במיני גיימס ובכדורגל.' : '';
   $('#lobbyWait').classList.toggle('hidden', net.isHost);
   // בחירת שלב: פתוחים כל השלבים שהושלמו ועוד אחד
   const mode = lobbyMode, open = unlocked(mode), best = mode === 'chain' ? account.profile.bestChain : mode === 'race' ? account.profile.bestRace : {};
@@ -1444,7 +1647,7 @@ function renderLobby() {
   const maps = isMaps(mode);
   if (maps) {
     const info = mapInfo(mode, sel);
-    $('#levelsTitle').textContent = `${mode === 'battle' ? 'זירה' : 'מפה'}: ${info.name}${info.size ? ' · ' + info.size : ''}`;
+    $('#levelsTitle').textContent = `${mode === 'battle' ? 'זירה' : mode === 'soccer' ? 'מגרש' : 'מפה'}: ${info.name}${info.size ? ' · ' + info.size : ''}`;
     // מירוץ חברים: לשוניות של תת-קטגוריות, ובכל אחת המפות שלה
     const cats = CATS[mode], [cat] = cats ? SPLIT[mode](sel) : [0], base = cat * 100, count = cats ? cats[cat].count : maxLevel(mode);
     if (cats) html += '<div class="tabs">' + cats.map((c, k) => (mode === 'vs' && k === 2 ? '' : `<button class="tab${k === cat ? ' on' : ''}" data-cat="${k}" ${net.isHost ? '' : 'disabled'}>${c.n}</button>`)).join('') + '</div>';
@@ -1466,6 +1669,22 @@ function renderLobby() {
   $('#levels').querySelectorAll('.tab').forEach((b) => (b.onclick = () => { lobbyLevel[lobbyMode] = Number(b.dataset.cat) * 100 + 1; net.syncLobby(); }));
   $('#levels').querySelectorAll('.lv, .map').forEach((b) => (b.onclick = () => { lobbyLevel[lobbyMode] = Number(b.dataset.l); net.syncLobby(); }));
   if (renderLobby.last !== mode + sel) { renderLobby.last = mode + sel; $('#levels').querySelector('.on')?.scrollIntoView({ block: 'nearest' }); }
+}
+
+// קבוצות בלובי: כפתור הפעלה, ושתי רשימות שהמארח יכול להעביר ביניהן שחקנים
+function renderTeams() {
+  const host = net.isHost && !net.offline, on = teamsOn && !net.offline;
+  $('#teamBtns').classList.toggle('hidden', !host);
+  $('#btnTeams').classList.toggle('on', on);
+  $('#btnTeams span').textContent = on ? '👥 קבוצות: פועל' : '👥 קבוצות: כבוי';
+  $('#btnShuffle').classList.toggle('hidden', !on);
+  $('#players').classList.toggle('split', on);
+  if (!on) return;
+  $('#players').innerHTML = [0, 1].map((t) => {
+    const l = net.players.filter((p) => (p.team ? 1 : 0) === t);
+    return `<div class="team t${t}"><h4>${TEAMS[t].n} <small>${l.length}</small></h4>${l.map((p) => `<div class="pl${p.id === net.myId ? ' me' : ''}"><i style="background:${esc(p.skin?.color || '#fff')}"></i><span>${p.bot ? '🤖 ' : ''}${esc(p.name)}${p.id === 0 ? ' 👑' : ''}</span>${host ? `<button data-id="${p.id}" data-t="${1 - t}" title="העבר ל${TEAMS[1 - t].one}">⇄</button>` : ''}</div>`).join('') || '<p>אין שחקנים</p>'}</div>`;
+  }).join('');
+  $('#players').querySelectorAll('button').forEach((b) => (b.onclick = () => net.setTeam(Number(b.dataset.id), Number(b.dataset.t))));
 }
 
 // בוטים: המארח מוסיף עד שלושה ובוחר לכל אחד רמת קושי 1–7
@@ -1503,11 +1722,11 @@ function enterLobby() {
   refreshShowroom();
 }
 
-function startGame(mode, level, startAt) {
+function startGame(mode, level, startAt, teams = false) {
   sfx.init();
   if (game) game.dispose();
-  currentGame = { mode, level, startAt };
-  game = new Game(mode, level, startAt);
+  currentGame = { mode, level, startAt, teams };
+  game = new Game(mode, level, startAt, teams);
   $('#results').classList.add('hidden');
   $('#pause').classList.add('hidden');
   input.enabled = true;
@@ -1520,10 +1739,11 @@ function joined(w) {
   $('#menuErr').textContent = '';
   lobbyMode = MAXL[w.mode] ? w.mode : 'race';
   lobbyLevel[lobbyMode] = w.level || 1;
+  teamsOn = !!w.teams;
   enterLobby();
   if (net.viaRelay) toast('מחוברים דרך שרת ממסר – החיבור הישיר נחסם ברשת של אחד מכם', 5000);
   shareLb();
-  if (w.game) startGame(w.game.mode, w.game.level || 1, w.game.startAt);
+  if (w.game) startGame(w.game.mode, w.game.level || 1, w.game.startAt, !!w.game.teams);
 }
 async function tryJoinPublic(exclude) {
   let list = [];
@@ -1571,16 +1791,18 @@ setInterval(async () => {
 function hostStart(mode, level) {
   if (!net.isHost) return;
   if (mode !== 'race' && (net.offline || net.players.length < 2)) { toast('המצב הזה דורש חדר עם שני שחקנים לפחות'); toLobby(); return; }
+  const teams = (teamsOn || mode === 'soccer') && TEAM_MODES.has(mode);
+  if (teams && !teamsReady()) { toast(mode === 'soccer' ? 'כדורגל משחקים רק עם שתי קבוצות' : 'צריך לפחות שחקן אחד בכל קבוצה', 3500); toLobby(); return; }
   // מירוצי הקרח שייכים למיני גיימס, אבל בפועל הם מירוץ חברים רגיל על מסלול קרח
   if (mode === 'vs' && Math.floor(level / 100) === 2) { mode = 'mini'; level = 300 + (level % 100); }
   level = clamp(level, 1, maxLevel(mode));
   lobbyMode = mode; lobbyLevel[mode] = level;
   if (mode === 'mini' && Math.floor(level / 100) === 3) { mode = 'vs'; level = 200 + (level % 100); }
   const startAt = net.now() + 4200;
-  currentGame = { mode, level, startAt };
-  net.hostCmd({ t: 'start', mode, level, startAt });
+  currentGame = { mode, level, startAt, teams };
+  net.hostCmd({ t: 'start', mode, level, startAt, teams });
   if (net.isPublic) net.publish(true);
-  startGame(mode, level, startAt);
+  startGame(mode, level, startAt, teams);
 }
 
 function toLobby() {
@@ -1593,6 +1815,7 @@ function toLobby() {
 function quitToMenu() {
   if (game) { game.dispose(); game = null; }
   currentGame = null;
+  teamsOn = false;
   net.leave();
   show('menu');
   refreshShowroom();
@@ -1602,7 +1825,15 @@ function fillResults() {
   if (!game) return;
   const st = game.standings(), c = game.credit, chain = game.mode === 'chain', maps = isMaps(game.mode);
   let info = '';
-  if (maps) {
+  if (game.teams) {
+    // תוצאה קבוצתית: ניקוד גדול ושתי רשימות
+    const ti = game.teamInfo(), my = game.myTeam;
+    $('#resTitle').textContent = ti.win < 0 ? 'תיקו!' : `${TEAMS[ti.win].n} ניצחו!`;
+    const val = (x) => (game.soc ? (x.kos ? `⚽ ${x.kos}` : '') : game.mini === 'crown' ? `${Math.floor(x.kos / 10)} נק'` : game.mini === 'tag' ? `${x.kos} תפיסות` : game.mini === 'floor' ? (x.out ? fmt(x.out) : 'שרד!') : game.battle ? `${'❤'.repeat(Math.max(0, x.lives))} ${x.kos} הפלות` : x.fin ? fmt(x.fin) : 'לא סיים');
+    const side = (t) => `<div class="tside t${t}${ti.win === t ? ' won' : ''}"><h4>${TEAMS[t].n}</h4>${ti.st.filter((x) => x.team === t).map((x) => `<div class="${x.me ? 'me' : ''}">${esc(x.name)}<small>${val(x)}</small></div>`).join('')}</div>`;
+    $('#resList').innerHTML = `<div class="tscore" dir="ltr"><b class="t0">${ti.s[0]}</b><span>:</span><b class="t1">${ti.s[1]}</b></div><div class="tsides" dir="ltr">${side(0)}${side(1)}</div>`;
+    if (c) info = `<div class="pb">${ti.win < 0 ? 'תיקו' : ti.win === my ? 'הקבוצה שלך ניצחה!' : 'הפעם הם ניצחו'}</div>` + (c.bots ? `<div class="xp" dir="ltr">+${c.xp} XP</div><small>גביעים ומטבעות מקבלים רק כשיש שחקן אמיתי בכל קבוצה.</small>` : `<div class="xp" dir="ltr">+${c.tr} 🏆 · +${c.coins} 🪙 · +${c.xp} XP</div>` + (c.saved ? '' : '<small>נשמר בדפדפן הזה. הירשמו כדי להופיע בטבלת השיאים.</small>'));
+  } else if (maps) {
     // פודיום לשלושת הראשונים
     $('#resTitle').textContent = game.mini ? `${mapInfo('mini', game.lvl).size} – תוצאות` : game.battle ? 'הקרב נגמר!' : `${mapInfo('vs', game.lvl).name} – תוצאות`;
     const val = (x) => (game.mini === 'crown' ? `${Math.floor(x.kos / 10)} נק'` : game.mini === 'tag' ? (x.out ? `נתפס · תפס ${x.kos}` : 'לא נתפס!') : game.mini === 'floor' ? (x.out ? fmt(x.out) : 'שרד!') : game.battle ? `${x.kos} הפלות` : x.fin ? fmt(x.fin) : 'לא סיים');
@@ -1682,7 +1913,20 @@ $('#btnCopy').onclick = async () => {
   const url = `${location.origin}${location.pathname}?room=${net.code}`;
   try { await navigator.clipboard.writeText(url); toast('הקישור הועתק – שלחו לחברים'); } catch { toast(url, 6000); }
 };
-document.querySelectorAll('.mode').forEach((b) => (b.onclick = () => { if (net.isHost) { lobbyMode = b.dataset.mode; net.syncLobby(); } }));
+document.querySelectorAll('.mode').forEach((b) => (b.onclick = () => {
+  if (!net.isHost) return;
+  if (b.dataset.mode === 'soccer' && !teamsReady()) { toast(teamsOn ? 'כדורגל: צריך לפחות שחקן אחד בכל קבוצה' : 'כדורגל משחקים רק עם שתי קבוצות – לחצו על "קבוצות" מעל רשימת השחקנים', 4500); return; }
+  lobbyMode = b.dataset.mode;
+  net.syncLobby();
+}));
+$('#btnTeams').onclick = () => {
+  if (!net.isHost || net.offline) return;
+  teamsOn = !teamsOn;
+  if (!teamsOn && lobbyMode === 'soccer') lobbyMode = 'battle';
+  if (teamsOn && net.players.length > 1 && !teamsReady()) net.splitTeams(false); else net.syncLobby();
+};
+$('#btnShuffle').onclick = () => net.splitTeams(true);
+$('#btnCam').onclick = () => { if (game && game.soc) game.toggleBallCam(); $('#btnCam').blur(); };
 $('#btnStart').onclick = () => hostStart(lobbyMode, lobbyLevel[lobbyMode]);
 $('#btnNext').onclick = () => { if (game) hostStart(game.mode, game.lvl + 1); };
 $('#btnRetry').onclick = () => { if (game) hostStart(game.mode, game.lvl); };
@@ -1741,16 +1985,17 @@ addEventListener('gamepadconnected', () => toast('שלט מחובר: מקל – 
 addEventListener('gamepaddisconnected', () => toast('השלט התנתק'));
 
 // אירועי רשת
-net.getInfo = () => ({ mode: lobbyMode, level: lobbyLevel[lobbyMode], game: currentGame });
+net.getInfo = () => ({ mode: lobbyMode, level: lobbyLevel[lobbyMode], game: currentGame, teams: teamsOn });
 net.on('players', (m) => {
   if (net.isHost && net.isPublic) net.publish(!!game);
   if (!net.isHost && MAXL[m.mode]) { lobbyMode = m.mode; lobbyLevel[m.mode] = m.level || 1; }
+  if (!net.isHost) teamsOn = !!m.teams;
   shareLb();
   if (screen === 'lobby') renderLobby();
   if (screen === 'lobby' || screen === 'garage') refreshShowroom();
   if (game) game.syncPlayers();
 });
-net.on('start', (m) => startGame(m.mode, m.level || 1, m.startAt));
+net.on('start', (m) => startGame(m.mode, m.level || 1, m.startAt, !!m.teams));
 net.on('lobby', () => toLobby());
 net.on('state', (id, d) => { if (game) game.remotes.get(id)?.onState(d, game); });
 net.on('ev', (m) => { if (m.k === 'lb') account.mergeLb(m.data); else if (game) game.onEvent(m); });

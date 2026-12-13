@@ -2,7 +2,7 @@
 // לבוט יש אותו ממשק כמו Remote (שחקן מרוחק), כך ששאר המשחק לא מבדיל ביניהם.
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
-import { CarPhysics, CarVisual, P as CP, G_WORLD, G_CAR, G_KIN, G_REMOTE } from './car.js?v=1795468522';
+import { CarPhysics, CarVisual, P as CP, G_WORLD, G_CAR, G_KIN, G_REMOTE, G_BALL } from './car.js?v=1797192205';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -27,7 +27,7 @@ export class Bot {
     game.scene.add(this.vis.group);
     this.car = new CarPhysics(game.world, game.carMat);
     this.body = this.car.body;
-    this.body.collisionFilterMask = G_WORLD | G_KIN | G_REMOTE | G_CAR;
+    this.body.collisionFilterMask = G_WORLD | G_KIN | G_REMOTE | G_CAR | G_BALL;
     this.body.remote = this;
     this.pos = new THREE.Vector3(); this.quat = new THREE.Quaternion(); this.attach = new THREE.Vector3();
     this.nv = this.cv = this.body.velocity;
@@ -46,8 +46,8 @@ export class Bot {
 
   respawn(game, random) {
     const slot = Math.max(0, game.order.indexOf(this.id));
-    const s = game.level.spawn(game.battle ? (random ? Math.random() * 6.28 : 0) : this.cp, slot, game.order.length);
-    if (random) s.pos.y += 3;
+    const s = game.soccer ? game.kickPos(this.id) : game.level.spawn(game.battle ? (random ? Math.random() * 6.28 : 0) : this.cp, slot, game.order.length);
+    if (random && !game.soccer) s.pos.y += 3;
     this.car.reset(s.pos, s.yaw);
     this.stuckT = 0;
     // חוזרים לנקודה במסלול שהכי קרובה לנקודת הביקורת
@@ -196,7 +196,7 @@ export class Bot {
     // מטרה: המכונית החיה הקרובה ביותר
     let tx = 0, tz = 0, bd = 1e9;
     const consider = (o) => {
-      if (!o || o === this || !o.has || o.gone || o.lives <= 0) return;
+      if (!o || o === this || !o.has || o.gone || o.lives <= 0 || game.mates(o.id, this.id)) return;
       const d = Math.hypot(o.pos.x - p.x, o.pos.z - p.z);
       if (d < bd && o.pos.y > -3) { bd = d; tx = o.pos.x + (o.nv.x || 0) * 0.3 * k; tz = o.pos.z + (o.nv.z || 0) * 0.3 * k; }
     };
@@ -239,13 +239,58 @@ export class Bot {
     this.jumpIf(wantJump, v, null);
   }
 
+  // כדורגל: בכל קבוצה בוט אחד תוקף את הכדור, והשאר נשארים בין הכדור לשער שלהם
+  thinkSoccer(game) {
+    const S = game.soc, P = S.P, b = this.body, p = b.position, v = b.velocity, inp = this.inp, k = this.k;
+    const speed = Math.hypot(v.x, v.z), team = game.teamOf(this.id) ?? 0, dir = team === 0 ? 1 : -1; // לאיזה כיוון תוקפים
+    const d0 = Math.hypot(S.pos.x - p.x, S.pos.z - p.z);
+    const lead = clamp(d0 / (speed + 14), 0, 1.3) * (0.25 + 0.75 * k);
+    const bx = clamp(S.pos.x + S.vel.x * lead, -P.W / 2 + 2, P.W / 2 - 2), bz = clamp(S.pos.z + S.vel.z * lead, -P.L / 2 + 1, P.L / 2 - 1);
+    // מי הכי קרוב לכדור בקבוצה (מי שנמצא בצד הלא נכון של הכדור נחשב רחוק יותר)
+    const cost = (o) => Math.hypot(bx - o.pos.x, bz - o.pos.z) + ((o.pos.z - bz) * dir > 0 ? 12 : 0) + (o.isBot ? 0 : 5);
+    const mine = cost(this);
+    let attack = true, rank = 0;
+    for (const o of [game.meProxy, ...game.remotes.values()]) if (o !== this && o.has && !o.gone && game.mates(o.id, this.id)) { const c = cost(o); if (c < mine || (c === mine && o.id < this.id)) { attack = false; rank++; } }
+    let tx, tz, want, drive = false;
+    if (attack) {
+      // וקטור מהכדור אל השער היריב
+      let gx = -bx * 0.9, gz = dir * (P.L / 2 + 3) - bz;
+      const gl = Math.hypot(gx, gz) || 1;
+      gx /= gl; gz /= gl;
+      const dx = p.x - bx, dz = p.z - bz, along = dx * gx + dz * gz, lat = dx * -gz + dz * gx;
+      if (along < -1 && Math.abs(lat) < 2.2 + -along * 0.28) { tx = bx + gx * 5; tz = bz + gz * 5; drive = true; } // מאחורי הכדור: ישר דרכו לשער
+      else if (along < 2) { tx = bx - gx * (6 + speed * 0.18); tz = bz - gz * (6 + speed * 0.18); } // כמעט: מסתדרים מאחוריו
+      else { const s = lat >= 0 ? 1 : -1; tx = bx - gx * 7 - gz * s * 6.5; tz = bz - gz * 7 + gx * s * 6.5; } // לפני הכדור: עוקפים אותו
+      want = drive ? lerp(17, 45, k) : lerp(13, 33, k);
+    } else {
+      const own = -dir * (P.L / 2 - 5), f = rank > 1 ? 0.25 : 0.5;
+      tx = bx * 0.55 + (this.id % 2 ? 7 : -7); tz = lerp(own, bz, f);
+      want = clamp(Math.hypot(tx - p.x, tz - p.z) * 1.6 - 4, 0, lerp(13, 30, k));
+    }
+    tx = clamp(tx, -P.W / 2 + 2.5, P.W / 2 - 2.5); tz = clamp(tz, -P.L / 2 + 2, P.L / 2 - 2);
+    if (drive) tz = clamp(bz + dir * 5, -P.L / 2 - 4, P.L / 2 + 4);
+    _f.set(0, 0, 1).applyQuaternion(_q.set(b.quaternion.x, b.quaternion.y, b.quaternion.z, b.quaternion.w));
+    const diff = wrap(Math.atan2(tx - p.x, tz - p.z) - Math.atan2(_f.x, _f.z));
+    this.wob += 0.09;
+    inp.steer = clamp(diff * 2.6 + Math.sin(this.wob) * (1 - k) * 0.35, -1, 1);
+    want *= 1 - 0.6 * Math.min(1, Math.abs(diff) / 1.1);
+    inp.throttle = speed < want ? 1 : speed > want + 5 ? -1 : 0;
+    if (attack && Math.abs(diff) > 2.3 && speed < 5) inp.throttle = -1;
+    inp.boost = attack && this.lvl >= 3 && Math.abs(diff) < 0.22 && speed < want && this.car.boost > 12 && (drive || d0 > 22);
+    // כדור באוויר: קופצים אליו
+    const hop = attack && this.lvl >= 3 && S.pos.y > 3 && S.pos.y < 4.5 + k * 3 && d0 < 5 + speed * 0.22 && Math.abs(diff) < 0.5;
+    this.unstick();
+    this.jumpIf(hop, v, null);
+  }
+
   // צעד פיזיקה (נקרא לפני world.step)
   step(H, locked, game) {
     if (this.gone) return;
+    if (locked && game.soc) { this.stuckT = 0; this.revT = 0; this.idleT = 0; }
     this.thinkT -= H; this.holdT -= H; this.sideT -= H; this.revT -= H;
     if (this.thinkT <= 0) {
       this.thinkT = lerp(0.14, 0.04, this.k); // בוט קשה מגיב מהר יותר
-      if (game.battle) this.thinkBattle(game); else this.thinkRace(game);
+      if (game.soc) this.thinkSoccer(game); else if (game.battle) this.thinkBattle(game); else this.thinkRace(game);
     }
     this.car.step(H, this.inp, locked || !!this.fin);
     this.inp.jump = false;

@@ -85,6 +85,9 @@ export class Sfx {
   boom() { this.blip(110, 0.55, 'sawtooth', 0.4, -70); this.blip(55, 0.7, 'square', 0.3, -20); this.blip(1200, 0.08, 'square', 0.15, -800); }
   lose() { [392, 330, 262, 196].forEach((f, i) => setTimeout(() => this.blip(f, 0.3, 'triangle', 0.2), i * 190)); }
   win() { [523, 659, 784, 1046, 784, 1046, 1318].forEach((f, i) => setTimeout(() => this.blip(f, 0.22, 'square', 0.17), i * 120)); }
+  kick(v = 20) { const k = Math.min(1, v / 40); this.blip(120 + k * 60, 0.16 + k * 0.1, 'triangle', 0.25 + k * 0.25, -70); this.blip(420, 0.05, 'square', 0.08 + k * 0.1, -200); }
+  bounce(v = 10) { this.blip(95, 0.12, 'triangle', Math.min(0.25, v * 0.008), -40); }
+  goal() { this.boom(); [392, 523, 659, 784, 1046].forEach((f, i) => setTimeout(() => this.blip(f, 0.35, 'square', 0.16), 150 + i * 110)); }
   hit() { this.blip(140, 0.22, 'sawtooth', 0.3, -90); this.blip(900, 0.06, 'square', 0.12); }
   ko() { [392, 523, 784].forEach((f, i) => setTimeout(() => this.blip(f, 0.16, 'square', 0.16), i * 80)); }
   coin() { this.blip(1320, 0.09, 'square', 0.12); setTimeout(() => this.blip(1760, 0.2, 'square', 0.12), 80); }

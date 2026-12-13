@@ -411,3 +411,56 @@ body.touch #nitro { top: 44px; left: 14px; width: 130px; }
 @media (max-width: 900px) {
   #btnShowMaps { top: auto; bottom: 14px; transform: skewX(-9deg); }
 }
+
+/* קבוצות */
+:root { --t0: #2f9bff; --t1: #ff4055; }
+#teamBtns { display: flex; gap: 8px; }
+#teamBtns .btn { flex: 1; }
+#btnTeams.on { background: linear-gradient(135deg, var(--t0), #7a4fd0 50%, var(--t1)); border-color: transparent; }
+#players.split { flex-direction: row; align-items: flex-start; gap: 8px; }
+.team { flex: 1; min-width: 0; border-radius: 10px; padding: 7px; background: rgba(255, 255, 255, .05); border-top: 3px solid; display: flex; flex-direction: column; gap: 4px; }
+.team.t0 { border-color: var(--t0); } .team.t1 { border-color: var(--t1); }
+.team h4 { margin: 0 0 2px; font-size: 14px; display: flex; justify-content: space-between; }
+.team.t0 h4 { color: #7cc0ff; } .team.t1 h4 { color: #ff8a97; }
+.team h4 small { opacity: .7; }
+.team p { margin: 4px 0; font-size: 12px; opacity: .55; }
+.pl { display: flex; align-items: center; gap: 6px; background: rgba(255, 255, 255, .07); border-radius: 7px; padding: 5px 7px; font-size: 13px; font-weight: 600; }
+.pl.me { outline: 1px solid rgba(255, 255, 255, .35); }
+.pl i { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+.pl span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pl button { flex: none; font: inherit; font-weight: 800; color: #fff; cursor: pointer; border: 1px solid var(--line); background: rgba(255, 255, 255, .12); border-radius: 6px; padding: 2px 8px; }
+.pl button:hover { background: var(--blue); color: #04121f; }
+
+#teamBar { position: absolute; top: 68px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; }
+#teamBar b { min-width: 54px; text-align: center; font-size: 30px; line-height: 1.15; font-weight: 900; font-style: italic; color: #fff; border-radius: 7px; padding: 1px 10px; font-variant-numeric: tabular-nums; }
+#teamBar .t0, .tscore .t0 { background: linear-gradient(#4fb0ff, #1c6fd0); } #teamBar .t1, .tscore .t1 { background: linear-gradient(#ff6a78, #c81f38); }
+#teamBar em { font-style: normal; font-size: 13px; font-weight: 700; background: var(--bg); border-radius: 12px; padding: 3px 10px; white-space: nowrap; }
+body.teams #lvlTag { display: none; }
+body.teams #info { top: 116px; }
+#board .dot { width: 9px; height: 9px; border-radius: 50%; align-self: center; flex: none; }
+.dot.t0 { background: var(--t0); } .dot.t1 { background: var(--t1); }
+
+/* כדורגל */
+#btnCam { position: absolute; left: 24px; bottom: 168px; width: 46px; height: 46px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, .3); background: var(--bg); font-size: 20px; cursor: pointer; pointer-events: auto; opacity: .6; padding: 0; }
+#btnCam.on { opacity: 1; border-color: #2bffb0; box-shadow: 0 0 14px rgba(43, 255, 176, .5); }
+#ballPtr { position: absolute; transform: translate(-50%, -50%); font-size: 26px; width: 46px; height: 46px; display: flex; align-items: center; justify-content: center; border-radius: 50%; background: rgba(10, 16, 34, .7); border: 3px solid #ffe27a; box-shadow: 0 0 18px rgba(255, 226, 122, .6); }
+
+/* תוצאות קבוצתיות */
+.tscore { display: flex; align-items: center; justify-content: center; gap: 12px; margin: 4px -22px 10px 0; }
+.tscore b { min-width: 84px; text-align: center; font-size: 52px; line-height: 1.15; font-weight: 900; font-style: italic; border-radius: 12px; padding: 2px 12px; }
+.tscore span { font-size: 36px; font-weight: 900; opacity: .5; }
+.tsides { display: flex; gap: 8px; margin-right: -22px; }
+.tside { flex: 1; min-width: 0; direction: rtl; border-radius: 9px; padding: 7px 9px; background: rgba(255, 255, 255, .05); border-top: 3px solid; font-size: 14px; }
+.tside.t0 { border-color: var(--t0); } .tside.t1 { border-color: var(--t1); }
+.tside.won { background: rgba(255, 210, 26, .13); }
+.tside h4 { margin: 0 0 4px; font-size: 14px; }
+.tside div { display: flex; justify-content: space-between; gap: 6px; padding: 2px 0; }
+.tside div.me { color: var(--orange); }
+.tside small { opacity: .8; font-size: 12px; white-space: nowrap; }
+
+body.touch #teamBar { top: 46px; transform: translateX(-50%) scale(.8); }
+body.touch.teams #battleHud { top: 84px; }
+body.touch.teams #info { top: 84px; }
+body.touch #btnCam { left: auto; right: 112px; bottom: auto; top: 88px; }
+body.touch #timer { font-size: 24px; top: 8px; padding: 3px 16px; }
+@media (max-width: 720px) { #teamBar { top: 52px; } }

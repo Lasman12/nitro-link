@@ -2,8 +2,8 @@
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { G_WORLD, G_CAR, G_KIN } from './car.js?v=1795468522';
-import { tex } from './fx.js?v=1795468522';
+import { G_WORLD, G_CAR, G_KIN, G_BALL } from './car.js?v=1797192205';
+import { tex } from './fx.js?v=1797192205';
 
 export const CHAIN_LEN = 14;
 
@@ -142,7 +142,7 @@ class Builder {
     const b = new CANNON.Body({
       mass: 0, material: this.ctx.groundMat, shape: new CANNON.Box(new CANNON.Vec3(size[0] / 2, size[1] / 2, size[2] / 2)),
       position: new CANNON.Vec3(c.x, c.y, c.z), quaternion: new CANNON.Quaternion(q.x, q.y, q.z, q.w),
-      collisionFilterGroup: G_WORLD, collisionFilterMask: G_CAR,
+      collisionFilterGroup: G_WORLD, collisionFilterMask: G_CAR | G_BALL,
     });
     this.ctx.world.addBody(b);
   }
@@ -1289,6 +1289,106 @@ function genArena(b, A) {
   b.finish = b.zone(0, 1);
 }
 
+// ---------- מגרשי כדורגל ----------
+// קבוצה 0 (כחולים) שומרת על השער ב-z שלילי, קבוצה 1 (אדומים) על השער ב-z חיובי
+export const SOCCER_MAPS = 3;
+const PITCHES = [
+  { n: 'האצטדיון', W: 76, L: 112, GW: 20, th: { floor: 0x1f7a3a, ramp: 0xffb41a, wall: 0x1a2740, hazard: 0xffd21a, trimA: 0xe8f4ff, trimB: 0xffe14d, sky: [0x061238, 0x24468a, 0x04060e], sun: 0xf4fbff, sunI: 2.3, hemi: 1.0, floorTex: 'tiles', decor: 'towers' } },
+  { n: 'המגרש הקטן', W: 56, L: 80, GW: 16, th: { floor: 0x7a4a24, ramp: 0xffb41a, wall: 0x2a1c30, hazard: 0xffd21a, trimA: 0xffc86b, trimB: 0xff7ad1, sky: [0x2a1a5a, 0xff8a4a, 0x1a0a2a], sun: 0xffc08a, sunI: 2.4, hemi: 0.9, floorTex: 'lanes', decor: 'pillars' } },
+  { n: 'מגרש הקרח', W: 76, L: 112, GW: 20, ice: true, th: { floor: 0x5f9cc8, ramp: 0x3d7bff, wall: 0x2f5580, hazard: 0xff4fa0, trimA: 0xffffff, trimB: 0x4fd8ff, sky: [0x1a55b8, 0x7fbcf0, 0x3f70a8], sun: 0xffffff, sunI: 2.0, hemi: 0.9, floorTex: 'grid', decor: 'pyramids' } },
+];
+const TEAM_HEX = [0x2f9bff, 0xff4055];
+function genPitch(b, i) {
+  const { W, L, GW, ice } = PITCHES[i - 1], C = 12, GH = 8, GD = 8, T = 2, HW = 34, GL = 8;
+  b.ice = !!ice;
+  plat(b, 0, 0, W, L);
+  for (const s of [-1, 1]) plat(b, 0, s * (L / 2 + GD / 2), GW, GD);
+  put(b, 0, 0);
+  // כל שטח המגרש "תפוס", כדי שקישוטים לא יונחו עליו
+  for (let x = -W / 2 - 14; x <= W / 2 + 14; x += 12) for (let z = -L / 2 - 14; z <= L / 2 + 14; z += 12) b.path.push(new THREE.Vector3(x, 0, z));
+  b.pitch = { W, L, C, GW, GH, GD };
+  b.R = 20;
+  b.refills = [];
+  if (!b.dry) {
+    const flat = (color, opacity) => new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false, side: THREE.DoubleSide });
+    b.mats.trimGlass = flat(0xbfe0ff, 0.09);
+    b.mats.trimLine = new THREE.MeshBasicMaterial({ color: 0xdfe8f2 });
+    b.mats.trimPad = new THREE.MeshBasicMaterial({ color: hdr(0xffc21a, 2) });
+    for (const t of [0, 1]) { b.mats['trimT' + t] = new THREE.MeshBasicMaterial({ color: hdr(TEAM_HEX[t], 2) }); b.mats['trimNet' + t] = flat(TEAM_HEX[t], 0.24); b.mats['trimHalf' + t] = flat(TEAM_HEX[t], 0.065); }
+    const V = (x, y, z) => new THREE.Vector3(x, y, z), q0 = b.quat();
+    const box = (key, x, y, z, sx, sy, sz, q = q0) => b.addGeo(key, new THREE.BoxGeometry(sx, sy, sz), V(x, y, z), q);
+    // קטע קיר: (x,z) על הפאה הפנימית, (nx,nz) כיוון החוצה. למטה קיר נמוך, מעליו זכוכית, והחסימה גבוהה ובלתי נראית
+    const wall = (x, z, len, nx, nz) => {
+      const q = b.quat(0, Math.atan2(nx, nz)), cx = x + (nx * T) / 2, cz = z + (nz * T) / 2;
+      b.body(V(cx, HW / 2, cz), [len, HW, T], q);
+      box('wall', cx, 0.6, cz, len, 1.8, T, q);
+      box('trimA', cx, 1.56, cz, len, 0.12, 0.3, q);
+      box('trimGlass', cx, 1.6 + GL / 2, cz, len, GL, 0.12, q);
+      box('trimA', cx, 1.6 + GL, cz, len, 0.14, 0.2, q);
+    };
+    for (const sx of [-1, 1]) {
+      wall((sx * W) / 2, 0, L - 2 * C, sx, 0);
+      for (const sz of [-1, 1]) {
+        wall(sx * (W / 2 - C / 2), sz * (L / 2 - C / 2), C * Math.SQRT2 + 1, sx * Math.SQRT1_2, sz * Math.SQRT1_2);
+        const len = W / 2 - C - GW / 2;
+        wall(sx * (GW / 2 + len / 2), (sz * L) / 2, len, 0, sz);
+      }
+    }
+    b.body(V(0, HW, 0), [W + 10, 2, L + 10], q0); // תקרה
+    for (const sz of [-1, 1]) {
+      const t = sz < 0 ? 0 : 1, zc = sz * (L / 2 + GD / 2), zf = sz * (L / 2);
+      b.body(V(0, GH + (HW - GH) / 2, zf + sz * (T / 2)), [GW, HW - GH, T], q0);
+      for (const sx of [-1, 1]) b.body(V(sx * (GW / 2 + 0.5), GH / 2, zc), [1, GH + 1, GD], q0);
+      b.body(V(0, GH / 2, zf + sz * (GD + 0.5)), [GW + 2, GH + 1, 1], q0);
+      b.body(V(0, GH + 0.5, zc), [GW + 2, 1, GD + 1], q0);
+      // מסגרת ורשת בצבע הקבוצה ששומרת על השער
+      for (const sx of [-1, 1]) { box('trimT' + t, sx * (GW / 2 + 0.25), GH / 2, zf, 0.5, GH, 0.5); box('trimNet' + t, sx * (GW / 2), GH / 2, zc, 0.08, GH, GD); }
+      box('trimT' + t, 0, GH + 0.25, zf, GW + 1, 0.5, 0.5);
+      box('trimNet' + t, 0, GH, zc, GW, 0.08, GD);
+      box('trimNet' + t, 0, GH / 2, zf + sz * GD, GW, GH, 0.08);
+      box('trimGlass', 0, (GH + 0.5 + 1.6 + GL) / 2, zf + sz * (T / 2), GW, 1.1 + GL - GH, 0.12);
+      b.addGeo('trimHalf' + t, new THREE.PlaneGeometry(W, L / 2).rotateX(-Math.PI / 2), V(0, 0.015, (sz * L) / 4), q0);
+      b.addGeo('trimHalf' + t, new THREE.PlaneGeometry(GW, GD).rotateX(-Math.PI / 2), V(0, 0.02, zc), q0);
+      // רחבה
+      const pw = GW + 12, pd = 14;
+      box('trimLine', 0, 0.03, zf - sz * pd, pw, 0.02, 0.35);
+      for (const sx of [-1, 1]) box('trimLine', (sx * pw) / 2, 0.03, zf - (sz * pd) / 2, 0.35, 0.02, pd);
+      box('trimLine', 0, 0.03, zf, GW, 0.02, 0.5);
+    }
+    box('trimLine', 0, 0.03, 0, W, 0.02, 0.35);
+    b.addGeo('trimLine', new THREE.RingGeometry(9.2, 9.55, 56).rotateX(-Math.PI / 2), V(0, 0.04, 0), q0);
+    b.addGeo('trimLine', new THREE.CircleGeometry(0.7, 20).rotateX(-Math.PI / 2), V(0, 0.04, 0), q0);
+    // יציעים וקהל
+    const N = [], cols = [0x2f9bff, 0xff4055, 0xffffff, 0xffd21a, 0x22d38a, 0xb14dff];
+    for (const sx of [-1, 1]) for (let k = 0; k < 3; k++) {
+      const h = 3 + k * 2.4, x = sx * (W / 2 + T + 3 + k * 4), len = L - 8;
+      box('wall', x, -2 + h / 2, 0, 4, h, len);
+      box('trimB', x - sx * 1.95, -2 + h + 0.04, 0, 0.12, 0.1, len);
+      for (let z = -len / 2 + 1.5; z < len / 2; z += 2.3) N.push([x, -2 + h + 0.6, z]);
+    }
+    const cm = new THREE.MeshLambertMaterial(), crowd = new THREE.InstancedMesh(new THREE.BoxGeometry(0.8, 1.2, 0.8), cm, N.length), m4 = new THREE.Matrix4(), c3 = new THREE.Color();
+    N.forEach(([x, y, z], k) => { crowd.setMatrixAt(k, m4.makeTranslation(x, y, z)); crowd.setColorAt(k, c3.setHex(cols[(k * 7 + Math.floor(k / 5)) % cols.length])); });
+    b.extraMats.push(cm);
+    b.group.add(crowd);
+    b.crowd = crowd;
+  }
+  // משטחי מילוי ניטרו
+  for (const [x, z] of [[0.38, 0], [-0.38, 0], [0.34, 0.33], [-0.34, 0.33], [0.34, -0.33], [-0.34, -0.33]]) {
+    const pos = new THREE.Vector3(x * W, 0, z * L), o = { pos, cd: 0, mesh: null };
+    if (!b.dry) {
+      const g = (o.mesh = new THREE.Group());
+      g.add(new THREE.Mesh(new THREE.OctahedronGeometry(0.75), b.mats.trimPad));
+      g.position.copy(pos).y = 1.3;
+      b.group.add(g);
+      b.addGeo('trimPad', new THREE.RingGeometry(1.5, 1.8, 28).rotateX(-Math.PI / 2), pos.clone().setY(0.05), b.quat());
+    }
+    b.refills.push(o);
+  }
+  put(b, 0, 0);
+  b.cps.push(b.zone(0, 20));
+  b.finish = b.zone(0, 1);
+}
+
 // קטעי שרשרת (רוחב 16, מתאים לשתי מכוניות זו לצד זו)
 const C = {
   straight(b) { b.pad(8, 0); b.seg(30, { w: 16 }); },
@@ -1437,6 +1537,10 @@ function make(mode, level, ctx) {
     if (c === 0) genTag(b, i);
     else if (c === 1) { genArena(b, i === 1 ? 1 : 4); b.R = ARENAS[i === 1 ? 0 : 3].R; b.crownPos = new THREE.Vector3(0, i === 1 ? 2.6 : 4, 0); }
     else genFloor(b, i, ctx.seed || 1);
+  } else if (mode === 'soccer') {
+    L = clamp(L, 1, SOCCER_MAPS);
+    b = new Builder(ctx, { ...PITCHES[L - 1].th }, { arena: true });
+    genPitch(b, L);
   } else if (mode === 'battle') {
     L = clamp(L, 1, BATTLE_MAPS);
     b = new Builder(ctx, themeFor(TH[[2, 6, 1, 8][L - 1]], L), { arena: true });
@@ -1455,6 +1559,7 @@ export function buildLevel(mode, level, ctx) {
   lv.level = L;
   lv.ice = !!b.ice; lv.laps = b.laps || 0; lv.boxes = b.boxes || [];
   lv.crownPos = b.crownPos || null;
+  lv.pitch = b.pitch || null; lv.refills = b.refills || []; lv.crowd = b.crowd || null;
   if (b.arena) {
     const R = b.R || ARENAS[L - 1].R;
     lv.finish.pos.y = -1e6;
@@ -1470,6 +1575,7 @@ export function buildLevel(mode, level, ctx) {
 // שם ואורך של מפה (ללובי)
 export function mapInfo(mode, level) {
   if (mode === 'battle') return { name: ARENAS[clamp(level, 1, BATTLE_MAPS) - 1].n, size: '' };
+  if (mode === 'soccer') return { name: PITCHES[clamp(level, 1, SOCCER_MAPS) - 1].n, size: '' };
   if (mode === 'mini') { const [mc, mi] = miniSplit(level); return mc === 3 ? { name: `קרח ${mi}`, size: 'מירוץ חלקלק' } : { name: MINI_NAMES[mc][mi - 1], size: MINI_CATS[mc].n }; }
   const [c, i] = vsSplit(level);
   if (c === 1) return { name: `פיתולים ${i}`, size: 'ארוך' };

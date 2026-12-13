@@ -2,7 +2,7 @@
 // 1. ישיר בין הדפדפנים (WebRTC דרך PeerJS) – מהיר, אבל נכשל כששני הנתבים לא מאפשרים חיבור ישיר.
 // 2. ממסר דרך Firebase Realtime Database – גיבוי אוטומטי כשהחיבור הישיר נכשל (עובד בכל רשת).
 // המארח יוצר חדר עם קוד, שאר השחקנים מתחברים אליו והוא מעביר הודעות בין כולם.
-import { FIREBASE } from './config.js?v=1795468522';
+import { FIREBASE } from './config.js?v=1797192205';
 
 const PREFIX = 'nitrolink1-';
 const ALPHA = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -291,7 +291,7 @@ export class Net {
       if (this.players.length >= MAX_PLAYERS) { conn.send({ t: 'full' }); return; }
       const id = (conn._pid = this.nextId++);
       this.conns.set(id, conn);
-      this.players.push({ id, name: String(m.name || 'שחקן').slice(0, 14), skin: m.skin || {}, uid: m.uid ? String(m.uid).slice(0, 80) : null });
+      this.players.push({ id, name: String(m.name || 'שחקן').slice(0, 14), skin: m.skin || {}, uid: m.uid ? String(m.uid).slice(0, 80) : null, team: this.smallTeam() });
       conn.send({ t: 'welcome', id, players: this.players, ...this.getInfo() });
       this.syncLobby();
       return;
@@ -379,7 +379,19 @@ export class Net {
   get bots() { return this.players.filter((p) => p.bot); }
   addBot(name, skin, lvl = 4) {
     if (!this.isHost || this.bots.length >= 3 || this.players.length >= MAX_PLAYERS) return;
-    this.players.push({ id: this.nextId++, name, skin, uid: null, bot: true, lvl });
+    this.players.push({ id: this.nextId++, name, skin, uid: null, bot: true, lvl, team: this.smallTeam() });
+    this.syncLobby();
+  }
+  // ----- קבוצות: לכל שחקן יש team (0 או 1), והמארח קובע -----
+  teamCount() { const n = [0, 0]; for (const p of this.players) n[p.team ? 1 : 0]++; return n; }
+  smallTeam() { const n = this.teamCount(); return n[1] < n[0] ? 1 : 0; }
+  setTeam(id, team) { const p = this.players.find((x) => x.id === id); if (p && this.isHost) { p.team = team ? 1 : 0; this.syncLobby(); } }
+  // חלוקה שווה; shuffle = אקראית, אחרת לפי סדר הכניסה
+  splitTeams(shuffle) {
+    if (!this.isHost) return;
+    const l = [...this.players];
+    if (shuffle) for (let i = l.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [l[i], l[j]] = [l[j], l[i]]; }
+    l.forEach((p, i) => { p.team = i % 2; });
     this.syncLobby();
   }
   setBot(id, lvl) { const p = this.players.find((x) => x.id === id && x.bot); if (p && this.isHost) { p.lvl = lvl; this.syncLobby(); } }

@@ -1,9 +1,9 @@
 // מכונית: פיזיקה ארקיידית (מתלים בקרני-ריי, קפיצה, בוסט, שליטה באוויר) + מודל תלת-ממדי להתאמה אישית
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
-import { GRADS, FEATHERS } from './items.js?v=1795468522';
+import { GRADS, FEATHERS } from './items.js?v=1797192205';
 
-export const G_WORLD = 1, G_CAR = 2, G_KIN = 4, G_REMOTE = 8;
+export const G_WORLD = 1, G_CAR = 2, G_KIN = 4, G_REMOTE = 8, G_BALL = 16;
 
 export const P = {
   mass: 180, half: [0.92, 0.36, 1.98], boxY: 0.08,
@@ -40,7 +40,7 @@ export class CarPhysics {
     const b = (this.body = new CANNON.Body({ mass: P.mass, material, angularDamping: 0.25, linearDamping: 0.01 }));
     b.addShape(carShape(), new CANNON.Vec3(0, P.boxY, 0));
     b.collisionFilterGroup = G_CAR;
-    b.collisionFilterMask = G_WORLD | G_KIN | G_REMOTE;
+    b.collisionFilterMask = G_WORLD | G_KIN | G_REMOTE | G_BALL;
     b.allowSleep = false;
     world.addBody(b);
     this.wheels = [
@@ -628,7 +628,8 @@ export class CarVisual {
     this.trailColor = new THREE.Color(s.trail);
   }
 
-  setName(name) {
+  setName(name, color = '#fff') {
+    if (this.nameSp) { this.nameSp.material.map.dispose(); this.nameSp.material.dispose(); this.nameSp.removeFromParent(); }
     const c = document.createElement('canvas');
     c.width = 256; c.height = 64;
     const x = c.getContext('2d');
@@ -636,17 +637,30 @@ export class CarVisual {
     x.textAlign = 'center'; x.textBaseline = 'middle';
     x.lineWidth = 7; x.strokeStyle = 'rgba(0,0,0,.75)';
     x.strokeText(name, 128, 34);
-    x.fillStyle = '#fff';
+    x.fillStyle = color;
     x.fillText(name, 128, 34);
     const t = new THREE.CanvasTexture(c);
     t.colorSpace = THREE.SRGBColorSpace;
-    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, transparent: true, depthWrite: false }));
+    const sp = (this.nameSp = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, transparent: true, depthWrite: false })));
     sp.scale.set(3.4, 0.85, 1);
     sp.position.y = 2.2;
     this.group.add(sp);
   }
 
   // סימון מעל המכונית (למשל "התופס" בתופסת)
+  // צבע קבוצה: טבעת זוהרת מתחת למכונית, והשם בצבע הקבוצה
+  setTeam(hex, name) {
+    if (this.teamHex === hex) return;
+    this.teamHex = hex;
+    if (!this.teamRing) {
+      this.teamRing = new THREE.Mesh(new THREE.TorusGeometry(2.45, 0.09, 6, 40).rotateX(Math.PI / 2), new THREE.MeshBasicMaterial());
+      this.teamRing.position.y = -0.42;
+      this.teamRing.scale.set(0.82, 1, 1.1);
+      this.group.add(this.teamRing);
+    }
+    this.teamRing.material.color.copy(hdr(hex, 1.25));
+    if (name) this.setName(name, hex);
+  }
   setMark(on) {
     if (!!this.mark === !!on) return;
     if (this.mark) { this.mark.geometry.dispose(); this.mark.material.dispose(); this.mark.removeFromParent(); this.mark = null; return; }

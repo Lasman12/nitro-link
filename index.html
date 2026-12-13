@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;600;800;900&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/style.css?v=1795468522">
+<link rel="stylesheet" href="css/style.css?v=1797192205">
 <script type="importmap">
 {
   "imports": {
@@ -141,6 +141,7 @@
       <div class="roomBtns"><button id="btnCopy" class="btn ghost small"><span>העתק קישור</span></button><button id="btnPublic" class="btn ghost small"><span>חדר פרטי 🔒</span></button></div>
     </div>
     <h3>שחקנים</h3>
+    <div id="teamBtns" class="hidden"><button id="btnTeams" class="btn ghost small"><span>👥 קבוצות: כבוי</span></button><button id="btnShuffle" class="btn ghost small hidden"><span>🔀 ערבב</span></button></div>
     <ul id="players"></ul>
     <div id="bots"></div>
     <h3>מצב משחק</h3>
@@ -160,6 +161,10 @@
       <button class="mode" data-mode="mini">
         <b>מיני גיימס</b>
         <small>תופסת, תפוס את הכתר, הרצפה נעלמת ומירוצי קרח.</small>
+      </button>
+      <button class="mode" data-mode="soccer">
+        <b>⚽ כדורגל מכוניות</b>
+        <small>כדור ענק, שני שערים, 3 דקות. רק עם שתי קבוצות.</small>
       </button>
       <button class="mode" data-mode="chain">
         <b>מחוברים בשרשרת</b>
@@ -187,6 +192,9 @@
 <div id="hud" class="hidden">
   <div id="timer" dir="ltr">0:00.00</div>
   <div id="lvlTag"></div>
+  <div id="teamBar" class="hidden" dir="ltr"></div>
+  <button id="btnCam" class="hidden" title="מצלמת כדור (R)">🎥</button>
+  <div id="ballPtr" class="hidden">⚽</div>
   <div id="rank" dir="ltr"></div>
   <ol id="board"></ol>
   <div id="speedo"><div id="ring"><div id="spd">0</div><small>קמ"ש</small></div></div>
@@ -202,7 +210,7 @@
   <div id="emotes"><button data-e="0">👍</button><button data-e="1">😂</button><button data-e="2">😱</button><button data-e="3">🔥</button><button data-e="4">👋</button></div>
   <div id="msg"></div>
   <div id="banner"></div>
-  <div id="hint">WASD / חצים (אחורה רק S) – נהיגה והיגוי באוויר · רווח – קפיצה (החזקה = גבוה יותר, פעמיים באוויר) · Shift – בוסט · X – דריפט · Q/E – גלגול · I/K – הטיה · חץ מטה – שימוש בחפץ · Tab – צופר · 1–5 – אימוג'י · R – חזרה לנקודת ביקורת · Esc – תפריט<br>שלט: מקל / חיצים – היגוי · RT – גז · LT – ברקס · A – קפיצה · B – ניטרו · X – דריפט · LB – חפץ · Y – נקודת ביקורת · Start – תפריט</div>
+  <div id="hint">WASD / חצים (אחורה רק S) – נהיגה והיגוי באוויר · רווח – קפיצה (החזקה = גבוה יותר, פעמיים באוויר) · Shift – בוסט · X – דריפט · Q/E – גלגול · I/K – הטיה · חץ מטה – שימוש בחפץ · Tab – צופר · 1–5 – אימוג'י · R – חזרה לנקודת ביקורת (בכדורגל: מצלמת כדור) · Esc – תפריט<br>שלט: מקל / חיצים – היגוי · RT – גז · LT – ברקס · A – קפיצה · B – ניטרו · X – דריפט · LB – חפץ · Y – נקודת ביקורת · Start – תפריט</div>
 </div>
 <div id="countdown" class="hidden"></div>
 
@@ -242,6 +250,6 @@
 </div>
 
 <div id="toast"></div>
-<script type="module" src="js/main.js?v=1795468522"></script>
+<script type="module" src="js/main.js?v=1797192205"></script>
 </body>
 </html>
